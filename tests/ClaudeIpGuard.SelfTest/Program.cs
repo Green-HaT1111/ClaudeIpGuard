@@ -1,4 +1,4 @@
-// Self-test for Claude IP Guard. Never touches Claude: the kill tests target Notepad.
+// AI IP Guard self-test. Process closure tests use isolated test executables.
 //   dotnet run --project tests\ClaudeIpGuard.SelfTest [-- <folder for UI screenshots>]
 using System.Diagnostics;
 using System.IO;
@@ -19,6 +19,126 @@ void Check(bool ok, string name)
 
 var tempData = Path.Combine(Path.GetTempPath(), "ClaudeIpGuardSelfTest");
 AppPaths.DataDirectory = tempData;
+
+Check(ProcessGuard.DesktopAppName("ChatGPT", @"C:\WindowsApps\OpenAI.Codex_1\app\ChatGPT.exe") == "Codex", "Codex package takes precedence");
+Check(ProcessGuard.DesktopAppName("helper", @"C:\WindowsApps\OpenAI.ChatGPT-Desktop_1\helper.exe") == "ChatGPT", "ChatGPT package helper");
+Check(ProcessGuard.DesktopAppName("codex", @"C:\Users\x\AppData\Local\OpenAI\Codex\bin\123\codex.exe") == "Codex", "Codex desktop backend");
+Check(ProcessGuard.DesktopAppName("chatgpt", null) == "ChatGPT", "ChatGPT without path");
+Check(ProcessGuard.DesktopAppName("codex", @"C:\tools\bin\codex.exe") == null, "standalone Codex CLI is not a desktop app");
+if (args.Contains("--desktop-only"))
+{
+    var guard = new ProcessGuard();
+    foreach (bool enabled in new[] { true, false })
+    {
+        var targets = guard.FindTargets(new AppSettings { KillDesktopApp = enabled, KillCli = false });
+        Console.WriteLine($"Desktop enabled={enabled}, Non-Claude desktop processes={targets.Count(t => t.App != "claude")}");
+        if (!enabled) Check(targets.Count == 0, "desktop disabled");
+    }
+    Check(ProcessGuard.IsCodexLauncher("\"C:\\Program Files\\node.exe\" \"C:\\npm\\@openai\\codex\\bin\\codex.js\" resume"), "Codex npm launcher");
+    Check(!ProcessGuard.IsCodexLauncher("node other.js /@openai/codex/bin/codex.js"), "unrelated Node argument ignored");
+
+    // Hold an unrelated shell open while each other shell runs a harmless loopback ping as codex.exe.
+    var testDir = Directory.CreateTempSubdirectory("GuardCli").FullName;
+    var fakeCli = Path.Combine(testDir, "codex.exe");
+    var bundled = Path.Combine(Directory.CreateDirectory(Path.Combine(testDir, "Codex")).FullName, "codex.exe");
+    File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), fakeCli);
+    File.Copy(fakeCli, bundled);
+    var cases = new List<(string Shell, string Command, string Path)> {
+        ("cmd.exe", @"/d /k .\codex.exe -n 30 127.0.0.1", fakeCli),
+        ("powershell.exe", $"-NoProfile -NonInteractive -Command \"& '{bundled}' -n 30 127.0.0.1; Start-Sleep 30\"", bundled)
+    };
+    if (args.Contains("--node"))
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(testDir, "@openai", "codex", "bin"));
+        var script = Path.Combine(bin.FullName, "codex.js");
+        File.WriteAllText(script, "setTimeout(() => {}, 30000);");
+        cases.Add(("cmd.exe", $"/d /k node.exe \"{script}\"", script));
+    }
+    Process Shell(string exe, string arguments) => Process.Start(new ProcessStartInfo(exe, arguments)
+        { WorkingDirectory = testDir, CreateNoWindow = true, UseShellExecute = false,
+          RedirectStandardInput = true, RedirectStandardOutput = true })!;
+    using var unrelated = Shell("cmd.exe", "/d /k");
+    try
+    {
+        foreach (var (exe, command, expected) in cases)
+        {
+            var label = $"{exe} / {Path.GetFileName(expected)}";
+            using var owner = Shell(exe, command);
+            try
+            {
+                TargetProcess? target = null;
+                bool detected = SpinWait.SpinUntil(() =>
+                {
+                    target = guard.FindTargets(new AppSettings { KillDesktopApp = false, KillCli = true })
+                        .SingleOrDefault(t => t.App == "Codex" && t.Kind == TargetKind.Cli &&
+                            (t.Name == "node" ? ProcessGuard.NodeCommandLine(t.Pid)?.Contains(expected) == true :
+                                string.Equals(ProcessGuard.GetImagePath(t.Pid), expected, StringComparison.OrdinalIgnoreCase)));
+                    return target != null;
+                }, 6000);
+                Check(detected && !owner.HasExited && !unrelated.HasExited, $"{label}: CLI detected with both shells open");
+                if (target == null) continue;
+                using var cli = Process.GetProcessById(target.Pid);
+                Check(ProcessGuard.CloseTarget(target) && cli.WaitForExit(3000) && owner.WaitForExit(3000)
+                    && !unrelated.HasExited, $"{label}: closes Codex and only its launching shell");
+            }
+            finally
+            {
+                if (!owner.HasExited) owner.Kill(true);
+                owner.WaitForExit(3000);
+            }
+        }
+    }
+    finally
+    {
+        if (!unrelated.HasExited) unrelated.Kill();
+        unrelated.WaitForExit(3000);
+        Directory.Delete(testDir, recursive: true);
+    }
+
+    // Only the unique test executables can be closed. Never target a real desktop app or shell.
+    var id = Guid.NewGuid().ToString("N")[..10];
+    var folder = Path.Combine(tempData, id, "Programs", "Codex");
+    Directory.CreateDirectory(folder);
+    var app = Path.Combine(folder, $"app{id}.exe");
+    var child = Path.Combine(tempData, id, $"child{id}.exe");
+    File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), app);
+    File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), child);
+    Process Launch() => Process.Start(new ProcessStartInfo(app, $"/d /c \"\"{child}\" /d /c set /p wait=\"")
+        { CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true })!;
+    using var root = Launch();
+    try
+    {
+        var location = new SimulatedLocator("GB", false);
+        var config = new AppSettings { AllowedCountries = new() { "GB" }, SyncTimeZone = false };
+        using var testEngine = new GuardEngine(() => config, location, new ProcessGuard(new[] { Path.GetFileName(app) }));
+        testEngine.Start();
+        Check(SpinWait.SpinUntil(() => testEngine.State == GuardState.Allowed, 6000) && !root.HasExited, "allowed country leaves app running");
+        Thread.Sleep(250);
+        using var terminal = Process.GetProcessesByName($"child{id}").Single();
+        Check(guard.FindTargets(new AppSettings { KillCli = false }).Any(t => t.Pid == root.Id && t.App == "Codex"), "real process scan detects simulated Codex");
+        location.Country = "FR";
+        testEngine.CheckNow();
+        Check(root.WaitForExit(6000) && terminal.WaitForExit(3000), "blocked country closes app and child process");
+        using var reopened = Launch();
+        if (!reopened.WaitForExit(4000)) { reopened.Kill(true); Check(false, "reopened app was left running"); }
+        else Check(true, "blocked country closes reopened app");
+    }
+    finally
+    {
+        if (!root.HasExited) root.Kill(true);
+        root.WaitForExit(3000);
+        foreach (var shell in Process.GetProcessesByName($"child{id}"))
+            using (shell) shell.WaitForExit(3000);
+        Directory.Delete(Path.Combine(tempData, id), true);
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+if (args.Contains("--notepad-only"))
+{
+    await TestNotepad();
+    return failures == 0 ? 0 : 1;
+}
 
 // 1. Settings + password
 {
@@ -304,6 +424,11 @@ Check(TimeZoneSync.ToWindowsId("Not/AZone") == null && TimeZoneSync.ToWindowsId(
     Check(Find("Google Chrome", BrowserDataKind.SiteStorage) is { CanSignOut: true } storageItem &&
           storageItem.Sites.Contains("web.telegram.org") && storageItem.Sites.Contains("site.example"),
         "browser data: site storage lists its sites (web.telegram.org, site.example)");
+    var cacheOnly = scanner.Clean(new[] { Find("Mozilla Firefox", BrowserDataKind.Cache)! });
+    Check(cacheOnly.Cleaned == 1 && !Directory.Exists(Path.Combine(local, @"Mozilla\Firefox\Profiles\abc.default-release\cache2"))
+        && File.Exists(Path.Combine(fp, "cookies.sqlite")) && File.Exists(Path.Combine(fp, "places.sqlite"))
+        && Directory.Exists(Path.Combine(cp, "Cache")), "Firefox cache only leaves cookies, bookmarks and Chrome intact");
+    found = scanner.Scan("GB");
     var locOnly = scanner.Clean(found.Where(i => i.Kind == BrowserDataKind.LocationCookies));
     Check(locOnly.Cleaned == 2, "browser data: location cookies cleared in Chrome and Firefox");
     Check(CookieNames(Path.Combine(cp, @"Network\Cookies"), false).ToHashSet().SetEquals(new[] { "SID", "_ga", "__Secure-1PSID", "user_session" }),
@@ -366,82 +491,130 @@ using (var geo = new GeoIpService())
     }
 }
 
-// 4. Engine against Notepad
-async Task<bool> NotepadAliveAfter(GuardEngine engine, int ms)
+// 4. Use an isolated copy so the guard never targets the user's Notepad windows.
+async Task TestNotepad()
 {
-    await Task.Delay(ms);
-    return Process.GetProcessesByName("notepad").Length > 0;
+    var testName = "np" + Guid.NewGuid().ToString("N")[..12];
+    var dir = Directory.CreateTempSubdirectory(testName);
+    string CopyNotepad(DirectoryInfo folder, string name)
+    {
+        var target = Path.Combine(folder.FullName, name + ".exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "notepad.exe"), target);
+        foreach (var locale in Directory.EnumerateDirectories(Environment.SystemDirectory, "??-??"))
+        {
+            var mui = Path.Combine(locale, "notepad.exe.mui");
+            if (File.Exists(mui))
+                File.Copy(mui, Path.Combine(folder.CreateSubdirectory(Path.GetFileName(locale)).FullName, name + ".exe.mui"));
+        }
+        return target;
+    }
+    var exe = CopyNotepad(dir, testName);
+    Process? pad = null;
+    void StartTestNotepad()
+    {
+        if (pad is { HasExited: false }) throw new InvalidOperationException("Previous test Notepad is still running");
+        pad?.Dispose();
+        pad = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden })!;
+    }
+    async Task<bool> NotepadAliveAfter(int ms)
+    {
+        await Task.Delay(ms);
+        return pad is { HasExited: false };
+    }
+    try
+    {
+        var guard = new ProcessGuard();
+        foreach (var name in new[] { "Gemini", "Antigravity", "Antigravity IDE" })
+        {
+            var folder = dir.CreateSubdirectory(name == "Gemini" ? @"Google\Gemini\app-1.10.4" : @"Programs\" + name);
+            var fake = CopyNotepad(folder, name);
+            using var probe = Process.Start(new ProcessStartInfo(fake) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden })!;
+            try
+            {
+                await Task.Delay(400);
+                var target = guard.FindTargets(new AppSettings { KillCli = false }).SingleOrDefault(t => t.Pid == probe.Id);
+                Check(target?.App == name && target.Kind == TargetKind.Desktop, $"Notepad identified as {name}");
+                Check(!guard.FindTargets(new AppSettings { KillDesktopApp = false }).Any(t => t.Pid == probe.Id),
+                    $"{name} ignored with desktop disabled");
+                Check(target != null && ProcessGuard.CloseTarget(target) && probe.WaitForExit(3000), $"closed simulated {name}");
+            }
+            finally { if (!probe.HasExited) { probe.Kill(); probe.WaitForExit(3000); } }
+        }
+        Check(ProcessGuard.DesktopAppName("chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe") == null &&
+              ProcessGuard.DesktopAppName("gemini", @"C:\tools\gemini.exe") == null, "unrelated browser and CLI left alone");
+
+        var settings = new AppSettings { AllowedCountries = new() { "GB", "US", "CA", "DE" } };
+        var locator = new SimulatedLocator("FR", false);
+        using var engine = new GuardEngine(() => settings, locator, new ProcessGuard(new[] { testName }), new TimeZoneSync(dryRun: true));
+        var log = new List<string>();
+        engine.Activity += e => log.Add(Loc.Instance.Format(e.Key, e.Args));
+
+        StartTestNotepad();
+        await Task.Delay(800);
+        Check(pad is { HasExited: false }, "test Notepad running before enforcement");
+        engine.Start();
+        Check(!await NotepadAliveAfter(3000), "France (not picked): target closed");
+        StartTestNotepad();
+        Check(!await NotepadAliveAfter(2500), "relaunched target closed again while blocked");
+
+        locator.Country = "US";
+        engine.CheckNow();
+        await Task.Delay(1000);
+        StartTestNotepad();
+        Check(await NotepadAliveAfter(3000), "United States (picked): target left running");
+
+        locator.Country = "CA";
+        engine.CheckNow();
+        Check(await NotepadAliveAfter(2500), "Canada (picked): target left running");
+
+        locator.Country = "DE";
+        engine.CheckNow();
+        Check(await NotepadAliveAfter(2500), "Germany (picked): target left running");
+
+        locator.Fail = true;
+        engine.CheckNow();
+        Check(!await NotepadAliveAfter(3000), "lookup failure + fail-safe: target closed");
+
+        settings.FailSafeBlock = false;
+        StartTestNotepad();
+        Check(await NotepadAliveAfter(2500), "lookup failure without fail-safe: target left running");
+        settings.FailSafeBlock = true;
+
+        engine.Pause();
+        Check(await NotepadAliveAfter(2500), "paused: target left running");
+        engine.Resume();
+        Check(!await NotepadAliveAfter(2500), "resumed: target closed");
+        Check(engine.KillCount >= 4, $"kill counter = {engine.KillCount}");
+        Check(log.Any(l => l.StartsWith("Time zone set") && l.Contains("Paris") && l.Contains("France")), "engine: France IP -> Paris time zone");
+        Check(log.Any(l => l.StartsWith("Time zone set") && l.Contains("Eastern Time")), "engine: USA IP -> US Eastern time zone");
+        Check(log.Any(l => l.StartsWith("Time zone set") && l.Contains("Berlin")), "engine: Germany IP -> Berlin time zone");
+
+        // Proxy mode: desktop app through the proxy (Germany, allowed), Claude Code goes out directly (Iran, not allowed).
+        locator.Fail = false;
+        locator.Country = "DE";
+        locator.DirectCountry = "IR";
+        engine.CheckNow();
+        await Task.Delay(1500);
+        Check(!engine.BlockDesktop && engine.BlockCli && engine.State == GuardState.Blocked,
+            "proxy mode: desktop app allowed (proxy in Germany), Claude Code blocked (direct from Iran)");
+        Check(log.Any(l => l.StartsWith("Terminal connection blocked") && l.Contains("Iran")), "proxy mode: Claude Code's direct path logged");
+        locator.DirectCountry = null;
+        engine.CheckNow();
+        await Task.Delay(1500);
+        Check(!engine.ShouldBlock && !engine.CliPathDiffers, "no proxy: one path again, allowed");
+
+        Console.WriteLine("      activity log:");
+        foreach (var line in log) Console.WriteLine("        " + line);
+
+    }
+    finally
+    {
+        if (pad is { HasExited: false }) { pad.Kill(); pad.WaitForExit(3000); }
+        pad?.Dispose();
+        dir.Delete(true);
+    }
 }
-void KillNotepads()
-{
-    foreach (var p in Process.GetProcessesByName("notepad")) { try { p.Kill(); } catch { } }
-    Thread.Sleep(300);
-}
-
-KillNotepads();
-// The user's example: only UK, USA, Canada and Germany are allowed.
-var settings = new AppSettings { AllowedCountries = new() { "GB", "US", "CA", "DE" } };
-var locator = new SimulatedLocator("FR", false);
-var engine = new GuardEngine(() => settings, locator, new ProcessGuard(new[] { "notepad" }), new TimeZoneSync(dryRun: true));
-var log = new List<string>();
-engine.Activity += e => log.Add(Loc.Instance.Format(e.Key, e.Args));
-
-Process.Start("notepad.exe");
-await Task.Delay(800);
-engine.Start();
-Check(!await NotepadAliveAfter(engine, 3000), "France (not picked): target closed");
-Process.Start("notepad.exe");
-Check(!await NotepadAliveAfter(engine, 2500), "relaunched target closed again while blocked");
-
-locator.Country = "US";
-engine.CheckNow();
-await Task.Delay(1000);
-Process.Start("notepad.exe");
-Check(await NotepadAliveAfter(engine, 3000), "United States (picked): target left running");
-
-locator.Country = "CA";
-engine.CheckNow();
-Check(await NotepadAliveAfter(engine, 2500), "Canada (picked): target left running");
-
-locator.Country = "DE";
-engine.CheckNow();
-Check(await NotepadAliveAfter(engine, 2500), "Germany (picked): target left running");
-
-locator.Fail = true;
-engine.CheckNow();
-Check(!await NotepadAliveAfter(engine, 3000), "lookup failure + fail-safe: target closed");
-
-settings.FailSafeBlock = false;
-Process.Start("notepad.exe");
-Check(await NotepadAliveAfter(engine, 2500), "lookup failure without fail-safe: target left running");
-settings.FailSafeBlock = true;
-
-engine.Pause();
-Check(await NotepadAliveAfter(engine, 2500), "paused: target left running");
-engine.Resume();
-Check(!await NotepadAliveAfter(engine, 2500), "resumed: target closed");
-Check(engine.KillCount >= 4, $"kill counter = {engine.KillCount}");
-Check(log.Any(l => l.StartsWith("Time zone set") && l.Contains("Paris") && l.Contains("France")), "engine: France IP -> Paris time zone");
-Check(log.Any(l => l.StartsWith("Time zone set") && l.Contains("Eastern Time")), "engine: USA IP -> US Eastern time zone");
-Check(log.Any(l => l.StartsWith("Time zone set") && l.Contains("Berlin")), "engine: Germany IP -> Berlin time zone");
-
-// Proxy mode: desktop app through the proxy (Germany, allowed), Claude Code goes out directly (Iran, not allowed).
-locator.Fail = false;
-locator.Country = "DE";
-locator.DirectCountry = "IR";
-engine.CheckNow();
-await Task.Delay(1500);
-Check(!engine.BlockDesktop && engine.BlockCli && engine.State == GuardState.Blocked,
-    "proxy mode: desktop app allowed (proxy in Germany), Claude Code blocked (direct from Iran)");
-Check(log.Any(l => l.StartsWith("Claude Code ignores the proxy") && l.Contains("Iran")), "proxy mode: Claude Code's direct path logged");
-locator.DirectCountry = null;
-engine.CheckNow();
-await Task.Delay(1500);
-Check(!engine.ShouldBlock && !engine.CliPathDiffers, "no proxy: one path again, allowed");
-engine.Dispose();
-KillNotepads();
-Console.WriteLine("      activity log:");
-foreach (var line in log) Console.WriteLine("        " + line);
+await TestNotepad();
 
 // 5. Render the dashboard (English + Persian) to PNG files
 var shotDir = args.Length > 0 ? args[0] : null;
@@ -451,8 +624,8 @@ if (shotDir != null)
     {
         try
         {
-            var app = new ClaudeIpGuard.App();
-            app.InitializeComponent();
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources = new ResourceDictionary { Source = new Uri("pack://application:,,,/ClaudeIpGuard;component/UI/Theme.xaml") };
             // Like the real app: code after "await" comes back to the UI thread.
             SynchronizationContext.SetSynchronizationContext(
                 new System.Windows.Threading.DispatcherSynchronizationContext(System.Windows.Threading.Dispatcher.CurrentDispatcher));

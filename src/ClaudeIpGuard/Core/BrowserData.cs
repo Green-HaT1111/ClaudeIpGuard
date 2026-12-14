@@ -265,10 +265,15 @@ public sealed class BrowserDataScanner
         foreach (var dir in Directory.EnumerateDirectories(Path.Combine(b.DataDir, "Profiles")))
         {
             var prefsPath = Path.Combine(dir, "prefs.js");
-            if (!File.Exists(prefsPath)) continue;
             var folder = Path.GetFileName(dir);
             var name = folder.Contains('.') ? folder[(folder.IndexOf('.') + 1)..] : folder;
 
+            var cacheDir = Path.Combine(b.CacheDir ?? b.DataDir, "Profiles", folder, "cache2");
+            var caches = new[] { cacheDir, Path.Combine(dir, "cache2") }.Distinct(StringComparer.OrdinalIgnoreCase);
+            AddFiles(items, b, dir, name, BrowserDataKind.Cache, caches.Where(d =>
+                Directory.Exists(d) && !File.GetAttributes(d).HasFlag(FileAttributes.ReparsePoint)));
+
+            if (!File.Exists(prefsPath)) continue;
             var codes = FirefoxRegionPref.Matches(ReadText(prefsPath))
                 .Select(m => m.Groups["code"].Value.ToUpperInvariant()).Distinct().ToList();
             if (codes.Count > 0)
@@ -277,9 +282,6 @@ public sealed class BrowserDataScanner
                     Browser = b, ProfileDir = dir, ProfileName = name, Kind = BrowserDataKind.CountryMemory,
                     Countries = codes, Count = codes.Count, Risk = CountryRisk(codes, currentCountry), Paths = new[] { prefsPath },
                 });
-
-            var cacheDir = Path.Combine(b.CacheDir ?? b.DataDir, "Profiles", folder, "cache2");
-            AddFiles(items, b, dir, name, BrowserDataKind.Cache, new[] { cacheDir });
 
             // storage\default holds one folder per website (https+++site) and per extension (moz-extension+++...).
             var storage = new List<string> { Path.Combine(dir, "webappsstore.sqlite"), Path.Combine(dir, "webappsstore.sqlite-wal") };

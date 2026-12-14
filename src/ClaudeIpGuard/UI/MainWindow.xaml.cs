@@ -58,6 +58,12 @@ public partial class MainWindow : Window
 
     void ScanBrowsers_Click(object sender, RoutedEventArgs e) => _ = _vm.BrowserData.ScanAsync(notify: false);
 
+    void ClearCache_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: BrowserDataRow row })
+            _ = _vm.BrowserData.CleanSelectedAsync(this, row);
+    }
+
     void CleanBrowsers_Click(object sender, RoutedEventArgs e) => _ = _vm.BrowserData.CleanSelectedAsync(this);
 
     void ReviewBrowserData_Click(object sender, RoutedEventArgs e) => ShowBrowserData();

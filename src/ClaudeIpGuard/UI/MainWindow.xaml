@@ -21,8 +21,8 @@
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="22,26,20,30">
                     <Image Source="pack://application:,,,/ClaudeIpGuard;component/Assets/app.ico" Width="36" Height="36"/>
                     <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="Claude IP Guard" Foreground="White" FontSize="16" FontWeight="SemiBold"/>
-                        <TextBlock Text="v1.1" Foreground="#94A3B8" FontSize="11"/>
+                        <TextBlock Text="{loc:T AppTitle}" Foreground="White" FontSize="16" FontWeight="SemiBold"/>
+                        <TextBlock Text="v1.2.0" Foreground="#94A3B8" FontSize="11"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -141,6 +141,39 @@
 
                         <TextBlock Text="{Binding ErrorText}" Visibility="{Binding ErrorVisibility}" Foreground="#B91C1C"
                                    TextWrapping="Wrap" FontSize="12" Margin="4,10,0,0"/>
+
+                        <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,16,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="5*"/>
+                                    <ColumnDefinition Width="2*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock Text="{Binding DesktopStatus}" DockPanel.Dock="Right" Style="{StaticResource ProtectionState}"/>
+                                        <TextBlock Text="{loc:T DesktopApps}" Style="{StaticResource SectionTitle}" Margin="0"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="3" FlowDirection="LeftToRight">
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="Claude"/>
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="ChatGPT"/>
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="Codex"/>
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="Gemini"/>
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="Antigravity"/>
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="Antigravity IDE"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                                <Border Grid.Column="1" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0" Padding="16,0,0,0">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <TextBlock Text="{Binding CliStatus}" DockPanel.Dock="Right" Style="{StaticResource ProtectionState}"/>
+                                            <TextBlock Text="{loc:T CliApps}" Style="{StaticResource SectionTitle}" Margin="0"/>
+                                        </DockPanel>
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="Claude Code"/>
+                                        <TextBlock Style="{StaticResource AppLabel}" Text="Codex CLI"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
 
                         <UniformGrid Columns="3" Margin="0,18,-12,0">
                             <Border Style="{StaticResource Card}" Margin="0,0,12,12">
@@ -417,6 +450,10 @@
                                                                                        FontSize="12" Margin="10,1,0,0" VerticalAlignment="Center"/>
                                                                             <TextBlock Text="{Binding SizeText}" Foreground="{StaticResource MutedBrush}"
                                                                                        FontSize="12" Margin="10,1,0,0" VerticalAlignment="Center"/>
+                                                                            <Button Style="{StaticResource SecondaryButton}" Padding="10,3" Margin="12,0,0,0"
+                                                                                    Content="{loc:T BD_CacheOnly}" Visibility="{Binding CacheActionVisibility}"
+                                                                                    IsEnabled="{Binding DataContext.CanAct, RelativeSource={RelativeSource AncestorType=ItemsControl, AncestorLevel=2}}"
+                                                                                    Click="ClearCache_Click"/>
                                                                         </WrapPanel>
                                                                         <TextBlock Text="{Binding What}" Foreground="#334155" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                                         <TextBlock Text="{Binding SitesText}" Foreground="{Binding SitesBrush}" Visibility="{Binding SitesVisibility}"
@@ -486,7 +523,7 @@
                             <StackPanel>
                                 <TextBlock Text="{loc:T Help_Emergency_Title}" Style="{StaticResource SectionTitle}" Foreground="{StaticResource DangerBrush}"/>
                                 <TextBlock Text="{loc:T Help_Emergency_Body}" Style="{StaticResource HelpBody}"/>
-                                <TextBox Text="&quot;C:\Program Files\Claude IP Guard\ClaudeIpGuard.exe&quot; --kill-switch off" IsReadOnly="True"
+                                <TextBox Text="{Binding EmergencyCommand, Mode=OneWay}" IsReadOnly="True"
                                          FontFamily="Consolas" FontSize="13" Margin="0,8,0,0" Padding="8,6" FlowDirection="LeftToRight"/>
                             </StackPanel>
                         </Border>
@@ -507,7 +544,7 @@
                                 <TextBlock Text="{loc:T Set_IntervalHint}" Style="{StaticResource Sub}" FontSize="12" Margin="0,6,0,16"/>
 
                                 <TextBlock Text="{loc:T Set_Targets}" Style="{StaticResource FieldLabel}"/>
-                                <CheckBox IsChecked="{Binding KillDesktop}" Content="{loc:T Set_KillDesktop}"/>
+                                <CheckBox IsChecked="{Binding KillDesktop}"><TextBlock Text="{loc:T Set_KillDesktop}" TextWrapping="Wrap"/></CheckBox>
                                 <CheckBox IsChecked="{Binding KillCli}" Content="{loc:T Set_KillCli}"/>
                                 <CheckBox IsChecked="{Binding FailSafe}" Content="{loc:T Set_FailSafe}" Margin="0,14,0,0"/>
                                 <CheckBox IsChecked="{Binding SyncTimeZone}" Content="{loc:T Set_SyncTz}" Margin="0,8,0,0"/>

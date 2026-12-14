@@ -1,12 +1,19 @@
-﻿# Claude IP Guard
+# AI IP Guard
 
-A Windows 10/11 tray app that checks your public IP address and closes **Claude** (desktop app and
-Claude Code CLI) when the IP is not in an allowed country. By default the allowed list is every
+A Windows 10/11 tray app that checks your public IP address and closes **Claude Desktop, ChatGPT Desktop, Codex, Gemini for Windows, Antigravity, Antigravity IDE, Claude Code CLI and Codex CLI** when the IP is not in an allowed country. By default the allowed list is every
 European country.
+
+The desktop setting covers all six desktop apps. Save work before switching networks, including
+files open in Antigravity IDE. Gemini detection covers the native Windows app under Google\Gemini,
+not browser tabs or Gemini CLI. Existing upgrades retain the settings directory and executable name.
+
+To clear only Firefox cache, open **Browser data**, find the profile under **Mozilla Firefox**,
+choose **Clear cache only** and confirm. Other checked items are ignored by this button.
+No cache is automatically cleared on a country change.
 
 ## Download
 
-Download **ClaudeIpGuard-Setup-x.y.z.exe** from the
+Download **AI-IP-Guard-Setup-x.y.z.exe** from the
 [latest release](https://github.com/Green-HaT1111/ClaudeIpGuard/releases/latest) and run it.
 It runs on Windows 10 and 11 (64-bit), and .NET is included, so you don't need to install anything else.
 
@@ -20,8 +27,10 @@ The installer isn't code-signed, so Windows SmartScreen may warn about an unknow
 - Public IP: `api.ipify.org`, falling back to `icanhazip.com`, `checkip.amazonaws.com`, `ifconfig.me`.
 - Country: `ipwho.is`, falling back to `country.is`, `freeipapi.com`, `ipapi.co`. The country is cached
   per IP for 6 hours, so the 30-second checks only make one small request.
-- **Not allowed** → Claude is closed immediately, and closed again every second if it is reopened.
-- **Can't verify** (offline, all services down) → Claude is blocked too (fail-safe, can be turned off).
+- **Not allowed** → Each protected app is closed immediately, and closed again every second if it is reopened.
+- The CLI setting covers Claude Code and Codex CLI. When Codex CLI is blocked, the guard closes
+  its launching shell (including CMD and PowerShell) without terminating the shared terminal host or other tabs.
+- **Can't verify** (offline, all services down) → Protected apps are blocked too (fail-safe, can be turned off).
 - Uses the IP the internet sees. With a VPN, that is the VPN's country.
 - **Any VPN, detected automatically** (OpenVPN, WireGuard, v2ray/Xray, sing-box/Hiddify, Clash, commercial
   VPNs), shown in the dashboard's VPN card:
@@ -163,10 +172,10 @@ Requirements: .NET 8 SDK, Inno Setup 6.
 
 Output:
 - `publish\` – the self-contained app (no .NET install needed on the target PC)
-- `dist\ClaudeIpGuard-Setup-1.1.1.exe` – the installer (Windows 10/11 x64)
+- `dist\AI-IP-Guard-Setup-1.2.0.exe` – the installer (Windows 10/11 x64)
 
 The installer adds a Start menu shortcut (optional desktop shortcut) and an uninstaller. Setup and
-uninstall wait until Claude IP Guard has been exited.
+uninstall wait until AI IP Guard has been exited.
 
 ## Testing without closing Claude
 
@@ -174,10 +183,14 @@ uninstall wait until Claude IP Guard has been exited.
 ClaudeIpGuard.exe --test-mode --simulate-country US    # pretends you are in the US, closes Notepad
 ClaudeIpGuard.exe --test-mode --simulate-country DE    # pretends you are in Germany
 ClaudeIpGuard.exe --test-mode --simulate-failure       # pretends the lookup fails
-ClaudeIpGuard.exe --test-mode                          # real IP lookup, closes Notepad instead of Claude
+ClaudeIpGuard.exe --test-mode                          # real IP lookup, targets all Notepad windows
 ```
 
 Test mode uses its own settings file (`settings.test.json`) and can run next to the real app.
+
+Run only the isolated Notepad tests with the following command. The interactive test-mode switch above targets all Notepad windows, so save your notes first.
+
+    dotnet run --project tests\ClaudeIpGuard.SelfTest -- --notepad-only
 
 Automated self-test (kill logic against Notepad, live lookup, UI screenshots):
 

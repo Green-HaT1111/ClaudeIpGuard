@@ -308,8 +308,8 @@ public sealed class GuardEngine : IDisposable
                 {
                     switch (r.Kind)
                     {
-                        case TargetKind.Desktop: Log(ActivityLevel.Danger, "Act_ClosedDesktop", r.Count); break;
-                        case TargetKind.Cli: Log(ActivityLevel.Danger, "Act_ClosedCli", r.Count); break;
+                        case TargetKind.Desktop when r.Name == "claude": Log(ActivityLevel.Danger, "Act_ClosedDesktop", r.Count); break;
+                        case TargetKind.Cli when r.Name == "claude": Log(ActivityLevel.Danger, "Act_ClosedCli", r.Count); break;
                         default: Log(ActivityLevel.Danger, "Act_ClosedCustom", r.Name, r.Count); break;
                     }
                 }

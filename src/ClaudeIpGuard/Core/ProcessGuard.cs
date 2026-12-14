@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Management;
 using System.ServiceProcess;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -9,11 +8,11 @@ namespace ClaudeIpGuard.Core;
 
 public enum TargetKind { Desktop, Cli, Custom }
 
-public sealed record TargetProcess(int Pid, string Name, TargetKind Kind);
+public sealed record TargetProcess(int Pid, string Name, TargetKind Kind, string App = "claude");
 
 public sealed record KillReport(TargetKind Kind, string Name, int Count);
 
-/// <summary>Finds and closes the Claude desktop app and the Claude Code CLI.</summary>
+/// <summary>Finds and closes protected desktop apps and their command-line clients.</summary>
 public sealed class ProcessGuard
 {
     public const string DesktopServiceName = "CoworkVMService";
@@ -40,10 +39,8 @@ public sealed class ProcessGuard
         {
             try
             {
-                using var p = Process.GetProcessById(target.Pid);
-                if (p.HasExited) continue;
-                p.Kill(entireProcessTree: true);
-                var key = (target.Kind, target.Kind == TargetKind.Custom ? target.Name : "claude");
+                if (!CloseTarget(target)) continue;
+                var key = (target.Kind, target.Kind == TargetKind.Custom ? target.Name : target.App);
                 counts[key] = counts.GetValueOrDefault(key) + 1;
             }
             catch (ArgumentException)
@@ -64,6 +61,45 @@ public sealed class ProcessGuard
 
         return counts.Select(kv => new KillReport(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToList();
     }
+
+    internal static bool CloseTarget(TargetProcess target)
+    {
+        using var p = Process.GetProcessById(target.Pid);
+        if (p.HasExited || !p.ProcessName.Equals(target.Name, StringComparison.OrdinalIgnoreCase)) return false;
+        if (target.App == "Codex" && target.Name.Equals("node", StringComparison.OrdinalIgnoreCase)
+            && !IsCodexLauncher(NodeCommandLine(p.Id) ?? "")) return false;
+        using var shell = target.App == "Codex" && target.Kind == TargetKind.Cli ? LaunchingShell(p) : null;
+        p.Kill(entireProcessTree: true);
+        // Never kill a terminal host or the shell's other child processes.
+        if (shell != null && !shell.HasExited) shell.Kill();
+        return true;
+    }
+
+    static Process? LaunchingShell(Process child)
+    {
+        Process? parent = null;
+        try
+        {
+            // PROCESS_BASIC_INFORMATION ends with the process and parent IDs.
+            var info = new byte[6 * IntPtr.Size];
+            if (NtQueryInformationProcess(child.Handle, 0, info, info.Length, out _) != 0)
+                return null;
+            parent = Process.GetProcessById(BitConverter.ToInt32(info, 5 * IntPtr.Size));
+            if (parent.SessionId == child.SessionId && parent.StartTime <= child.StartTime &&
+                parent.ProcessName.ToLowerInvariant() is "cmd" or "powershell" or "pwsh" or "bash" or "sh" or "zsh" or "fish" or "nu")
+                return parent;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            // A missing or inaccessible parent must not prevent closing Codex itself.
+        }
+        parent?.Dispose();
+        return null;
+    }
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr process, int infoClass, [Out] byte[]? info,
+        int length, out int returned);
 
     public List<TargetProcess> FindTargets(AppSettings settings)
     {
@@ -93,6 +129,33 @@ public sealed class ProcessGuard
                         if (p.Id == self || p.Id <= 4 || p.SessionId == 0) continue;
                         bool namedClaude = p.ProcessName.Equals("claude", StringComparison.OrdinalIgnoreCase);
                         var path = GetImagePath(p.Id);
+                        var desktop = DesktopAppName(p.ProcessName, path);
+                        if (p.ProcessName.Equals("codex", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // The desktop installation also exposes its binary on PATH.
+                            using var shell = desktop == null ? null : LaunchingShell(p);
+                            if (desktop == null || shell != null)
+                            {
+                                if (settings.KillCli)
+                                    list.Add(new TargetProcess(p.Id, p.ProcessName, TargetKind.Cli, "Codex"));
+                                continue;
+                            }
+                        }
+                        if (desktop is string app)
+                        {
+                            if (settings.KillDesktopApp)
+                                list.Add(new TargetProcess(p.Id, p.ProcessName, TargetKind.Desktop, app));
+                            continue;
+                        }
+                        if (settings.KillCli && p.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase)
+                            && NodeCommandLine(p.Id) is string cmd)
+                        {
+                            if (IsCodexLauncher(cmd))
+                                list.Add(new TargetProcess(p.Id, p.ProcessName, TargetKind.Cli, "Codex"));
+                            else if (IsClaudeCliCommandLine(cmd))
+                                list.Add(new TargetProcess(p.Id, p.ProcessName, TargetKind.Cli));
+                            continue;
+                        }
                         if (path == null && !namedClaude) continue;
 
                         TargetKind kind;
@@ -119,29 +182,36 @@ public sealed class ProcessGuard
             }
         }
 
-        // Claude Code installed through npm runs as node.exe ... @anthropic-ai/claude-code/cli.js
-        if (settings.KillCli && AnyProcess("node"))
-        {
-            try
-            {
-                using var searcher = new ManagementObjectSearcher(
-                    "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'node.exe'");
-                foreach (ManagementObject mo in searcher.Get())
-                {
-                    using (mo)
-                    {
-                        if (mo["CommandLine"] is string cmd && IsClaudeCliCommandLine(cmd))
-                            list.Add(new TargetProcess(Convert.ToInt32(mo["ProcessId"]), "node", TargetKind.Cli));
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                CrashLog.Write("WMI query for node.exe failed", ex);
-            }
-        }
-
         return list;
+    }
+
+    public static string? DesktopAppName(string name, string? path)
+    {
+        // Codex can ship ChatGPT.exe. Check the package before the executable name.
+        const StringComparison ci = StringComparison.OrdinalIgnoreCase;
+        if (path != null)
+        {
+            // Match only the Google app installation, not Gemini CLI, Chrome or WebView2 in general.
+            if (path.Contains(@"\Google\Gemini\app-", ci) ||
+                (name.Equals("Gemini", ci) && path.Contains(@"\Google\Gemini\", ci))) return "Gemini";
+            if (path.Contains(@"\Programs\Antigravity IDE\", ci) ||
+                path.Contains(@"\Program Files\Antigravity IDE\", ci)) return "Antigravity IDE";
+            if (path.Contains(@"\Programs\Antigravity\", ci) ||
+                path.Contains(@"\Program Files\Antigravity\", ci))
+                return name.Equals("Antigravity IDE", ci) ? "Antigravity IDE" : "Antigravity";
+            if (path.Contains(@"\WindowsApps\OpenAI.Codex_", ci) ||
+                path.Contains(@"\AppData\Local\OpenAI\Codex\bin\", ci) ||
+                path.Contains(@"\Programs\Codex\", ci)) return "Codex";
+            if (path.Contains(@"\WindowsApps\OpenAI.ChatGPT-Desktop_", ci) ||
+                path.Contains(@"\WindowsApps\OpenAI.ChatGPT_", ci) ||
+                path.Contains(@"\Programs\ChatGPT\", ci)) return "ChatGPT";
+        }
+        if (name.Equals("Antigravity", ci)) return "Antigravity";
+        if (name.Equals("Antigravity IDE", ci)) return "Antigravity IDE";
+        if (name.Equals("ChatGPT", ci)) return "ChatGPT";
+        if (name.Equals("Codex", ci) && (path == null || path.EndsWith(@"\app\codex.exe", ci) || path.EndsWith(@"\Codex\codex.exe", ci)))
+            return "Codex";
+        return null;
     }
 
     public static bool IsDesktopPath(string path) =>
@@ -189,15 +259,33 @@ public sealed class ProcessGuard
         return 0;
     }
 
+    // Match the npm entry point itself, never a mention in a prompt or script argument.
+    internal static bool IsCodexLauncher(string cmd) =>
+        System.Text.RegularExpressions.Regex.IsMatch(cmd.Replace('\\', '/'),
+            """^\s*(?:"[^"]+"|\S+)\s+(?:"[^"]*/@openai/codex/bin/codex\.js"|\S*/@openai/codex/bin/codex\.js)(?:\s|$)""",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     public static bool IsClaudeCliCommandLine(string cmd) =>
         cmd.Contains("@anthropic-ai/claude-code", StringComparison.OrdinalIgnoreCase) ||
         cmd.Contains(@"@anthropic-ai\claude-code", StringComparison.OrdinalIgnoreCase);
 
-    static bool AnyProcess(string name)
+    // Windows 10/11 ProcessCommandLineInformation returns a UNICODE_STRING followed by its text.
+    internal static string? NodeCommandLine(int pid)
     {
-        var procs = Process.GetProcessesByName(name);
-        foreach (var p in procs) p.Dispose();
-        return procs.Length > 0;
+        const int commandLine = 60;
+        var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            int header = 2 * IntPtr.Size;
+            NtQueryInformationProcess(handle, commandLine, null, 0, out int size);
+            if (size <= header || size > 65536 + header) return null;
+            var data = new byte[size];
+            if (NtQueryInformationProcess(handle, commandLine, data, size, out _) != 0) return null;
+            int length = BitConverter.ToUInt16(data);
+            return length <= size - header ? Encoding.Unicode.GetString(data, header, length) : null;
+        }
+        finally { CloseHandle(handle); }
     }
 
     internal static string? GetImagePath(int pid)

@@ -11,10 +11,10 @@
     <RootNamespace>ClaudeIpGuard</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.1</Version>
-    <Product>Claude IP Guard</Product>
-    <Company>Claude IP Guard</Company>
-    <Description>Closes Claude when your public IP is outside the allowed countries.</Description>
+    <Version>1.2.0</Version>
+    <Product>AI IP Guard</Product>
+    <Company>AI IP Guard</Company>
+    <Description>Closes protected AI applications when your public IP is outside the allowed countries.</Description>
   </PropertyGroup>
 
   <!-- WPF and WinForms share type names (Application, MessageBox...). Keep WinForms out of the global usings. -->
@@ -25,6 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ClaudeIpGuard.SelfTest" />
     <Resource Include="Assets\app.ico" />
   </ItemGroup>
 

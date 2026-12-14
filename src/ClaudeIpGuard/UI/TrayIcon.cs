@@ -86,7 +86,7 @@ public sealed class TrayIcon : IDisposable
             GuardState.Paused => L["Tray_Paused"],
             _ => L["Tray_Checking"],
         };
-        text = "Claude IP Guard - " + text;
+        text = L["AppTitle"] + " - " + text;
         _icon.Text = text.Length > 63 ? text[..63] : text;
         _icon.Icon = _icons[state].Icon;
     }

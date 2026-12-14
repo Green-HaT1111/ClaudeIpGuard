@@ -162,10 +162,12 @@ public sealed class BrowserDataViewModel : ObservableObject
         return string.Join(L.IsPersian ? "؛ " : "; ", parts.Distinct());
     }
 
-    public async Task CleanSelectedAsync(Window owner)
+    public async Task CleanSelectedAsync(Window owner, BrowserDataRow? cacheOnly = null)
     {
         var L = Loc.Instance;
-        var rows = Rows.Where(r => r.IsSelected).ToList();
+        if (_busy) return;
+        var rows = Rows.Where(r => cacheOnly == null ? r.IsSelected :
+            r == cacheOnly && r.Item.Kind == BrowserDataKind.Cache).ToList();
         if (rows.Count == 0)
         {
             ShowResult(true, L["BD_SelectFirst"]);
@@ -344,6 +346,7 @@ public sealed class BrowserDataRow : ObservableObject
     }
 
     public BrowserDataItem Item { get; }
+    public Visibility CacheActionVisibility => Item.Kind == BrowserDataKind.Cache ? Visibility.Visible : Visibility.Collapsed;
 
     public bool IsSelected
     {

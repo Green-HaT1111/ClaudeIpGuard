@@ -29,7 +29,8 @@ public static class SelfLaunch
             {
                 var parentId = p.Parent;
                 if (parentId == 0 || parentId == pid || !parents.TryGetValue(parentId, out var parent)) break;
-                if (IsClaude(parent.Name, parent.Path)) return true;
+                if (IsClaude(parent.Name, parent.Path) || parent.Name.Equals("codex.exe", StringComparison.OrdinalIgnoreCase) ||
+                    ProcessGuard.DesktopAppName(System.IO.Path.GetFileNameWithoutExtension(parent.Name), parent.Path) != null) return true;
                 pid = parentId;
             }
         }

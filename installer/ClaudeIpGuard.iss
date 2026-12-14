@@ -1,6 +1,6 @@
-﻿; Inno Setup script for Claude IP Guard. Build with build.ps1 (it publishes the app first).
-#define AppName "Claude IP Guard"
-#define AppVersion "1.1.1"
+﻿; Inno Setup script for AI IP Guard. Build with build.ps1 (it publishes the app first).
+#define AppName "AI IP Guard"
+#define AppVersion "1.2.0"
 #define AppExe "ClaudeIpGuard.exe"
 
 [Setup]
@@ -13,7 +13,7 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=ClaudeIpGuard-Setup-{#AppVersion}
+OutputBaseFilename=AI-IP-Guard-Setup-{#AppVersion}
 SetupIconFile=..\src\ClaudeIpGuard\Assets\app.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -37,6 +37,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "service-permission.ps1"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+Type: files; Name: "{autoprograms}\Claude IP Guard.lnk"
+Type: files; Name: "{autodesktop}\Claude IP Guard.lnk"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"

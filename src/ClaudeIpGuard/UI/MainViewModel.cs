@@ -124,8 +124,14 @@ public sealed class MainViewModel : ObservableObject
         else _dispatcher.BeginInvoke(action);
     }
 
+    public string EmergencyCommand => $"\"{Environment.ProcessPath}\" --kill-switch off";
+    public string DesktopStatus => Loc.Instance[_host.Settings.KillDesktopApp ? "ProtectionOn" : "ProtectionOff"];
+    public string CliStatus => Loc.Instance[_host.Settings.KillCli ? "ProtectionOn" : "ProtectionOff"];
+
     public void Refresh()
     {
+        OnPropertyChanged(nameof(DesktopStatus));
+        OnPropertyChanged(nameof(CliStatus));
         var L = Loc.Instance;
         var e = Engine;
         var r = e.LastResult;

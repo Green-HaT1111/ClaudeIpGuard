@@ -1,5 +1,5 @@
-# Builds Claude IP Guard and its installer.
-#   .\build.ps1            -> publish\ (app files) and dist\ClaudeIpGuard-Setup-1.0.0.exe
+# Builds AI IP Guard and its installer.
+#   .\build.ps1            -> publish\ (app files) and dist\AI-IP-Guard-Setup-1.2.0.exe
 #   .\build.ps1 -NoSetup   -> only publish the app
 param([switch]$NoSetup)
 $ErrorActionPreference = 'Stop'
